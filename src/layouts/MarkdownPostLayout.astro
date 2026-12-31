@@ -7,5 +7,6 @@ import BaseLayout from "./BaseLayout.astro";
   <meta charset="utf-8" />
   <h1>{frontmatter.title}</h1>
   <p>Written on {frontmatter.pubDate.toString().slice(0, 10)}</p>
+  <hr />
   <slot />
 </BaseLayout>

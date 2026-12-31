@@ -1,0 +1,338 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+---
+
+<style>
+  #main-palette,
+  #secondary-palette {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  :global(.swatch) {
+    width: 15vw;
+    max-width: 80px;
+    aspect-ratio: 1 / 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+  }
+
+  .whole-thing {
+    display: flex;
+    gap: 8px;
+  }
+
+  #canvas {
+    max-height: 150px;
+  }
+
+  .input-form {
+    display: grid;
+    grid-template-columns: repeat(2, 75% 25%);
+    grid-template-rows: repeat(2, 1fr);
+    gap: 8px;
+    height: 100%;
+    width: 500px;
+  }
+
+  #section2 {
+    grid-column-start: 1;
+    grid-row-start: 2;
+  }
+
+  #section3 {
+    grid-row: span 2 / span 2;
+    grid-column-start: 2;
+    grid-row-start: 1;
+    display: flex;
+    align-items: end;
+  }
+  #imgurl {
+    width: 100%;
+  }
+  @media all and (max-width: 650px) {
+    .input-form {
+      grid-template-columns: repeat(1, 1fr);
+      grid-template-rows: repeat(3, 1fr);
+    }
+    #section2,
+    #section3 {
+      grid-column-start: auto;
+      grid-row-start: auto;
+    }
+  }
+</style>
+<BaseLayout>
+  <div>
+    <h2>Palette Creator</h2>
+    <p>
+      My favorite tool to do this mysteriously broke (R.I.P. cssdrive.com)- so I
+      painstakingly re-created it! Welcome to the world CSS Drive: Image to
+      Colors Palette Generator <strong>TWO!!!</strong>
+    </p>
+    <p>
+      Just like the original, you can either upload a picture or enter the URL
+      of a picture.
+    </p>
+    <div class="whole-thing">
+      <form action="#" class="input-form">
+        <div id="section1"><input type="file" id="imgfile" /></div>
+        <div id="section2">
+          <input
+            type="text"
+            id="imgurl"
+            placeholder="Paste image URL"
+            size="40"
+          />
+        </div>
+        <div id="section3">
+          <input type="button" id="btnLoad" value="Load" />
+        </div>
+      </form>
+      <canvas id="canvas"></canvas>
+    </div>
+    <h3>Main Palette</h3>
+    <div id="main-palette"></div>
+    <h3>Seconary Colors</h3>
+    <div id="secondary-palette"></div>
+  </div>
+  <script>
+    // I HATE TYPESCRIPT let me write slop that will break
+    type RGB = { r: number; g: number; b: number };
+    type Channel = keyof RGB;
+    type Cluster = { color: RGB; count: number };
+    type ScoredCluster = Cluster & { score: number };
+
+    const MAX_DEPTH = 5; // median-cut depth: produces 2^MAX_DEPTH colors (5 -> 32)
+    const MAIN_COUNT = 5; // colors in the main palette
+    const INTEREST_FLOOR = 0.1; // lower = favor vivid colors more strongly
+    const MIN_DISTANCE = 60; // min RGB distance between main-palette colors
+    const MIN_DISTANCE_SQ = MIN_DISTANCE ** 2;
+
+    const CHANNELS: Channel[] = ["r", "g", "b"];
+
+    // I HATE TYPESCRIPT let me write slop that will break pt 2
+    const fileInput = document.querySelector<HTMLInputElement>("#imgfile")!;
+    const urlInput = document.querySelector<HTMLInputElement>("#imgurl")!;
+    const loadButton = document.querySelector<HTMLInputElement>("#btnLoad")!;
+    const canvas = document.querySelector<HTMLCanvasElement>("#canvas")!;
+    const mainPaletteEl =
+      document.querySelector<HTMLDivElement>("#main-palette")!;
+    const secondaryPaletteEl =
+      document.querySelector<HTMLDivElement>("#secondary-palette")!;
+
+    const buildRgb = (data: Uint8ClampedArray): RGB[] => {
+      const pixels: RGB[] = [];
+      for (let i = 0; i < data.length; i += 4) {
+        pixels.push({ r: data[i], g: data[i + 1], b: data[i + 2] });
+      }
+      return pixels;
+    };
+
+    // Which channel spans the widest range?
+    const findBiggestColorRange = (pixels: RGB[]): Channel => {
+      const min: RGB = { r: 255, g: 255, b: 255 };
+      const max: RGB = { r: 0, g: 0, b: 0 };
+
+      for (const p of pixels) {
+        for (const ch of CHANNELS) {
+          if (p[ch] < min[ch]) min[ch] = p[ch];
+          if (p[ch] > max[ch]) max[ch] = p[ch];
+        }
+      }
+
+      const ranges: Record<Channel, number> = {
+        r: max.r - min.r,
+        g: max.g - min.g,
+        b: max.b - min.b,
+      };
+      return CHANNELS.reduce((a, b) => (ranges[b] > ranges[a] ? b : a));
+    };
+
+    // Average a (non-empty) bucket of pixels into a single color
+    const averageColor = (pixels: RGB[]): RGB => {
+      const sum = pixels.reduce(
+        (acc, p) => ({ r: acc.r + p.r, g: acc.g + p.g, b: acc.b + p.b }),
+        { r: 0, g: 0, b: 0 },
+      );
+      return {
+        r: Math.round(sum.r / pixels.length),
+        g: Math.round(sum.g / pixels.length),
+        b: Math.round(sum.b / pixels.length),
+      };
+    };
+
+    // ---------- Median cut ----------
+
+    const quantize = (pixels: RGB[], depth = 0): RGB[] => {
+      if (pixels.length === 0) return [];
+      if (depth === MAX_DEPTH) return [averageColor(pixels)];
+
+      const channel = findBiggestColorRange(pixels);
+      const sorted = [...pixels].sort((a, b) => a[channel] - b[channel]);
+      const mid = Math.floor(sorted.length / 2);
+
+      return [
+        ...quantize(sorted.slice(0, mid), depth + 1),
+        ...quantize(sorted.slice(mid), depth + 1),
+      ];
+    };
+
+    const luminance = ({ r, g, b }: RGB): number => {
+      const lin = (v: number) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+
+    const toHex = ({ r, g, b }: RGB): string =>
+      "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
+
+    const distSq = (a: RGB, b: RGB): number =>
+      (a.r - b.r) ** 2 + (a.g - b.g) ** 2 + (a.b - b.b) ** 2;
+
+    const chroma = ({ r, g, b }: RGB): number =>
+      (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
+
+    const countClusters = (palette: RGB[], pixels: RGB[]): Cluster[] => {
+      const counts: number[] = new Array(palette.length).fill(0);
+
+      for (const p of pixels) {
+        let best = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < palette.length; i++) {
+          const d = distSq(p, palette[i]);
+          if (d < bestDist) {
+            bestDist = d;
+            best = i;
+          }
+        }
+        counts[best]++;
+      }
+
+      const merged = new Map<string, Cluster>();
+      palette.forEach((color, i) => {
+        const hex = toHex(color);
+        const existing = merged.get(hex);
+        if (existing) existing.count += counts[i];
+        else merged.set(hex, { color, count: counts[i] });
+      });
+      return [...merged.values()];
+    };
+
+    const splitPalette = (
+      clusters: Cluster[],
+      total: number,
+    ): { mainColors: RGB[]; secondary: RGB[] } => {
+      const scored: ScoredCluster[] = clusters
+        .map((c) => ({
+          ...c,
+          score:
+            Math.sqrt(c.count / total) * (INTEREST_FLOOR + chroma(c.color)),
+        }))
+        .sort((a, b) => b.score - a.score);
+
+      const picked: ScoredCluster[] = [];
+      for (const s of scored) {
+        if (picked.length >= MAIN_COUNT) break;
+        if (picked.every((p) => distSq(p.color, s.color) >= MIN_DISTANCE_SQ)) {
+          picked.push(s);
+        }
+      }
+      // if the distance rule left us short, fill from the best remaining
+      for (const s of scored) {
+        if (picked.length >= MAIN_COUNT) break;
+        if (!picked.includes(s)) picked.push(s);
+      }
+
+      return {
+        mainColors: picked.map((p) => p.color),
+        secondary: scored
+          .filter((s) => !picked.includes(s))
+          .map((s) => s.color)
+          .sort((a, b) => luminance(b) - luminance(a)),
+      };
+    };
+
+    const renderSwatches = (container: HTMLElement, colors: RGB[]): void => {
+      container.innerHTML = "";
+
+      for (const color of colors) {
+        const hex = toHex(color);
+        const swatch = document.createElement("div");
+        swatch.className = "swatch";
+        swatch.textContent = hex;
+        swatch.title = hex;
+        Object.assign(swatch.style, {
+          background: hex,
+          color: luminance(color) > 0.4 ? "#000" : "#fff",
+        });
+        container.appendChild(swatch);
+      }
+    };
+
+    const processImage = (image: HTMLImageElement): void => {
+      canvas.width = image.width;
+      canvas.height = image.height;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        alert("Your browser doesn't support canvas 2D.");
+        return;
+      }
+      ctx.drawImage(image, 0, 0);
+
+      let data: Uint8ClampedArray;
+      try {
+        data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      } catch (err) {
+        console.error(err);
+        alert(
+          "Couldn't read pixels from that image. The host probably blocks cross-origin access. Try downloading it and uploading it instead.",
+        );
+        return;
+      }
+
+      const pixels = buildRgb(data);
+      const clusters = countClusters(quantize(pixels), pixels);
+      const { mainColors, secondary } = splitPalette(clusters, pixels.length);
+
+      renderSwatches(mainPaletteEl, mainColors);
+      renderSwatches(secondaryPaletteEl, secondary);
+    };
+
+    const handleLoad = (): void => {
+      const file = fileInput.files?.[0];
+      const url = urlInput.value.trim();
+
+      const image = new Image();
+      image.onload = () => processImage(image);
+      image.onerror = () => alert("Couldn't load that image.");
+
+      if (file) {
+        const fileReader = new FileReader();
+        fileReader.onload = () => {
+          if (typeof fileReader.result === "string") {
+            image.src = fileReader.result;
+          }
+        };
+        fileReader.readAsDataURL(file);
+      } else if (url) {
+        image.crossOrigin = "anonymous"; // must be set  ugh
+        image.src = url;
+      } else {
+        console.log("No file or URL provided");
+      }
+    };
+
+    fileInput.addEventListener("change", () => {
+      urlInput.value = "";
+    });
+    urlInput.addEventListener("input", () => {
+      fileInput.value = "";
+    });
+    loadButton.addEventListener("click", handleLoad);
+  </script>
+</BaseLayout>

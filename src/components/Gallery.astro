@@ -1,5 +1,5 @@
 ---
-const { posts } = Astro.props;
+const { galleryArt } = Astro.props;
 ---
 
 <style>
@@ -72,24 +72,27 @@ const { posts } = Astro.props;
   }
 </style>
 <div class="gallery">
-  {
-    posts.map((post: any) => (
-      <div class="post">
-        <img src={post.frontmatter.imageUrl} alt={post.frontmatter.title} />
-        <div class="text">
-          <div>
-            <p style="margin-right: 5px;">{post.frontmatter.title}</p>
-            <p>{post.frontmatter.pubDate.slice(0, 4)}</p>
-          </div>
-          {post.frontmatter.moreInfo && <a href={post.url}>more info...</a>}
+  {galleryArt.map((galleryArt: any) => (
+    <div class="post">
+      <img
+        src={galleryArt.frontmatter.imageUrl}
+        alt={galleryArt.frontmatter.title}
+      />
+      <div class="text">
+        <div>
+          <p style="margin-right: 5px;">{galleryArt.frontmatter.title}</p>
+          <p>{galleryArt.frontmatter.pubDate.slice(0, 4)}</p>
         </div>
-
-        <div class="tags-container">
-          {post.frontmatter.tags.map((tag: string) => (
-            <a href={`/tags/${tag}`}>#{tag}</a>
-          ))}
-        </div>
+        {galleryArt.frontmatter.moreInfo && (
+          <a href={galleryArt.url}>more info...</a>
+        )}
       </div>
-    ))
-  }
+
+      <div class="tags-container">
+        {galleryArt.frontmatter.tags.map((tag: string) => (
+          <a href={`/tags/${tag}`}>#{tag}</a>
+        ))}
+      </div>
+    </div>
+  ))}
 </div>

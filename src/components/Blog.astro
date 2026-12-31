@@ -1,0 +1,13 @@
+---
+const { blogPosts } = Astro.props;
+---
+
+<p>This is still a bit of a WIP and sparse.</p>
+<ul>
+  {blogPosts.map((blogPosts: any) => (
+    <li>
+      <a href={blogPosts.url}>{blogPosts.frontmatter.title}</a> (
+      {blogPosts.frontmatter.pubDate.slice(0, 10)})
+    </li>
+  ))}
+</ul>
